@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Náš Hledač Chalupy & Domu</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-emerald-800">🏡 Hledač domu & chalupy u Prahy</h1>
+        <p class="text-xs text-slate-500">Do 1,5 h od Prahy &bull; zahrada &bull; do 3–4 mil. Kč</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="userEmail" class="text-xs text-slate-500"></span>
+        <button id="loginBtn" class="bg-emerald-700 text-white text-sm px-4 py-2 rounded-lg hover:bg-emerald-800">
+          Přihlásit přes Google
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="appContent" class="max-w-6xl mx-auto px-4 py-6 hidden">
+    <!-- Záložky a rychlé filtry -->
+    <div class="flex flex-wrap items-center justify-between gap-4 mb-6 bg-white p-3 rounded-xl border border-slate-200">
+      <div class="flex gap-2">
+        <button data-tab="0" class="tab-btn bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium">
+          ✨ Nové (<span id="cnt0">0</span>)
+        </button>
+        <button data-tab="1" class="tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium">
+          ❤️ Srdíčka (<span id="cnt1">0</span>)
+        </button>
+        <button data-tab="-1" class="tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium">
+          🗑️ Skryté (<span id="cnt-1">0</span>)
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-4 text-sm">
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" id="under3m" class="rounded text-emerald-700" />
+          <span>Jen do 3 mil. Kč</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" id="under65min" class="rounded text-emerald-700" />
+          <span>Dojezd do ~65 min</span>
+        </label>
+      </div>
+    </div>
+
+    <div id="cardsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }
+      from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+    import { getFirestore, collection, onSnapshot, doc, updateDoc }
+      from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+
+    // TODO: Vlož sem objekt firebaseConfig ze své Firebase konzole (Project Settings -> Your apps -> Web)
+    const firebaseConfig = {
+      apiKey: AIzaSyCsRXUU9aJbIzGhWcdsNdpb43VTRXGcdUQ,
+      authDomain: realitni-agent-7b5d6.firebaseapp.com,
+      projectId: realitni-agent-7b5d6,
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let allListings = [];
+    let activeTab = 0;
+
+    const loginBtn = document.getElementById("loginBtn");
+    loginBtn.onclick = () => auth.currentUser ? signOut(auth) : signInWithPopup(auth, new GoogleAuthProvider());
+
+    onAuthStateChanged(auth, (user) => {
+      document.getElementById("userEmail").textContent = user ? user.email : "";
+      loginBtn.textContent = user ? "Odhlásit" : "Přihlásit přes Google";
+      document.getElementById("appContent").classList.toggle("hidden", !user);
+      if (user) startRealtimeSync();
+    });
+
+    function computeLiveScore(item, liked, disliked) {
+      let score = item.ai_score ?? 50;
+      const favDistricts = liked.filter(x => x.district === item.district).length;
+      const badDistricts = disliked.filter(x => x.district === item.district).length;
+      score += favDistricts * 4 - badDistricts * 3;
+      return Math.max(1, Math.min(99, Math.round(score)));
+    }
+
+    function render() {
+      const liked = allListings.filter(x => x.status === 1);
+      const disliked = allListings.filter(x => x.status === -1);
+
+      document.getElementById("cnt0").textContent = allListings.filter(x => x.status === 0).length;
+      document.getElementById("cnt1").textContent = liked.length;
+      document.getElementById("cnt-1").textContent = disliked.length;
+
+      const only3m = document.getElementById("under3m").checked;
+      const only65m = document.getElementById("under65min").checked;
+
+      const filtered = allListings
+        .filter(x => (x.status ?? 0) === activeTab)
+        .filter(x => !only3m || x.price <= 3_000_000)
+        .filter(x => !only65m || (x.drive_min_prague ?? 99) <= 65)
+        .map(x => ({ ...x, liveScore: computeLiveScore(x, liked, disliked) }))
+        .sort((a, b) => b.liveScore - a.liveScore);
+
+      const grid = document.getElementById("cardsGrid");
+      grid.innerHTML = filtered.map(it => {
+        const priceFmt = Number(it.price).toLocaleString("cs-CZ");
+        const diff = it.price_diff_pct ?? 0;
+        const diffBadge = diff < 0
+          ? `<span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded text-xs font-medium">${diff} % pod okresem</span>`
+          : `<span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded text-xs font-medium">+${diff} % nad okresem</span>`;
+
+        const prosTags = (it.pros || []).map(p =>
+          `<span class="bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded text-xs">✓ ${p}</span>`
+        ).join("");
+        const consTags = (it.cons || []).map(c =>
+          `<span class="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded text-xs">⚠ ${c}</span>`
+        ).join("");
+
+        const links = Object.entries(it.urls || {}).map(([src, url]) =>
+          `<a href="${url}" target="_blank" rel="noopener" class="text-emerald-700 underline text-xs font-medium">${src} ↗</a>`
+        ).join(" &bull; ");
+
+        return `
+          <article class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm flex flex-col">
+            <div class="relative h-52 bg-slate-200">
+              ${it.image_url ? `<img src="${it.image_url}" class="w-full h-full object-cover" loading="lazy" />` : ""}
+              <span class="absolute top-3 right-3 bg-slate-900/80 text-white text-xs font-semibold px-2.5 py-1 rounded-full">
+                Shoda ${it.liveScore} %
+              </span>
+              <span class="absolute bottom-3 left-3 bg-white/90 text-slate-800 text-xs font-medium px-2.5 py-1 rounded-full">
+                🚗 ~${it.drive_min_prague || "?"} min do Prahy
+              </span>
+            </div>
+            <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+              <div>
+                <h2 class="font-bold text-base leading-snug">${it.title}</h2>
+                <p class="text-xs text-slate-500 mt-0.5">${it.locality}</p>
+                <div class="flex flex-wrap items-center gap-2 mt-2.5">
+                  <span class="text-lg font-bold text-slate-900">${priceFmt} Kč</span>
+                  ${diffBadge}
+                </div>
+                <p class="text-xs text-slate-600 mt-1">
+                  Užitná: <strong>${it.usable_m2 || "?"} m²</strong> &bull;
+                  Zahrada/pozemek: <strong>${it.land_m2 || "?"} m²</strong>
+                </p>
+                <div class="flex flex-wrap gap-1.5 mt-2.5">${prosTags}${consTags}</div>
+              </div>
+              <div class="pt-3 border-t border-slate-100 flex items-center justify-between">
+                <div>${links}</div>
+                <div class="flex gap-2">
+                  <button onclick="window.setCardStatus('${it.id}', 1)"
+                    class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100">
+                    ❤️ Líbí
+                  </button>
+                  <button onclick="window.setCardStatus('${it.id}', -1)"
+                    class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200">
+                    ❌ Skrýt
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("") || `<p class="text-slate-500 text-sm col-span-2">V této záložce zatím nic není.</p>`;
+    }
+
+    let unsubscribe = null;
+    function startRealtimeSync() {
+      if (unsubscribe) return;
+      unsubscribe = onSnapshot(collection(db, "listings"), (snap) => {
+        allListings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        render();
+      });
+    }
+
+    window.setCardStatus = async (id, status) => {
+      await updateDoc(doc(db, "listings", id), { status });
+    };
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.onclick = () => {
+        activeTab = Number(btn.dataset.tab);
+        document.querySelectorAll(".tab-btn").forEach(b => {
+          b.className = "tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium";
+        });
+        btn.className = "tab-btn bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium";
+        render();
+      };
+    });
+    document.getElementById("under3m").onchange = render;
+    document.getElementById("under65min").onchange = render;
+  </script>
+</body>
+</html>
