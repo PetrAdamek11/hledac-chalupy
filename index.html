@@ -23,25 +23,45 @@
   </header>
 
   <main id="appContent" class="max-w-6xl mx-auto px-4 py-6 hidden">
-    <!-- Záložky a rychlé filtry -->
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6 bg-white p-3 rounded-xl border border-slate-200">
-      <div class="flex gap-2">
-        <button data-tab="0" class="tab-btn bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium">
-          ✨ Nové (<span id="cnt0">0</span>)
-        </button>
-        <button data-tab="1" class="tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium">
-          ❤️ Srdíčka (<span id="cnt1">0</span>)
-        </button>
-        <button data-tab="-1" class="tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium">
-          🗑️ Skryté (<span id="cnt-1">0</span>)
-        </button>
+    <!-- Záložky a filtry -->
+    <div class="flex flex-col gap-3 mb-6 bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex gap-2">
+          <button data-tab="0" class="tab-btn bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-sm font-medium">
+            ✨ Nové (<span id="cnt0">0</span>)
+          </button>
+          <button data-tab="1" class="tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium">
+            ❤️ Srdíčka (<span id="cnt1">0</span>)
+          </button>
+          <button data-tab="-1" class="tab-btn bg-slate-100 text-slate-700 px-4 py-1.5 rounded-lg text-sm font-medium">
+            🗑️ Skryté (<span id="cnt-1">0</span>)
+          </button>
+        </div>
+
+        <span id="visibleCount" class="text-xs text-slate-500 font-medium"></span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-4 text-sm">
-        <label class="flex items-center gap-1.5 cursor-pointer">
+      <!-- Řádek s filtrem krajů, hledáním obce a přepínači -->
+      <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3 text-sm">
+        <div class="flex items-center gap-2">
+          <label for="regionSelect" class="text-xs font-semibold text-slate-600 uppercase tracking-wide">Kraj:</label>
+          <select id="regionSelect" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600">
+            <option value="ALL">Všechny kraje ČR</option>
+          </select>
+        </div>
+
+        <input
+          type="text"
+          id="searchQuery"
+          placeholder="Hledat obec / okres..."
+          class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 w-48"
+        />
+
+        <label class="flex items-center gap-1.5 cursor-pointer ml-auto">
           <input type="checkbox" id="under3m" class="rounded text-emerald-700" />
           <span>Jen do 3 mil. Kč</span>
         </label>
+
         <label class="flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" id="under65min" class="rounded text-emerald-700" />
           <span>Dojezd do ~65 min</span>
@@ -59,12 +79,87 @@
     import { getFirestore, collection, onSnapshot, doc, updateDoc }
       from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 
-    // TODO: Vlož sem objekt firebaseConfig ze své Firebase konzole (Project Settings -> Your apps -> Web)
+    // TODO: Vlož sem své 3 hodnoty firebaseConfig ze stávajícího index.html
     const firebaseConfig = {
       apiKey: "AIzaSyCsRXUU9aJbIzGhWcdsNdpb43VTRXGcdUQ",
       authDomain: "realitni-agent-7b5d6.firebaseapp.com",
       projectId: "realitni-agent-7b5d6",
     };
+
+    // Všech 14 krajů ČR a mapování okresů / klíčových oblastí pro spolehlivé zařazení inzerátu
+    const ALL_CZECH_REGIONS = [
+      "Středočeský kraj",
+      "Praha",
+      "Ústecký kraj",
+      "Liberecký kraj",
+      "Královéhradecký kraj",
+      "Plzeňský kraj",
+      "Jihočeský kraj",
+      "Kraj Vysočina",
+      "Pardubický kraj",
+      "Karlovarský kraj",
+      "Jihomoravský kraj",
+      "Olomoucký kraj",
+      "Zlínský kraj",
+      "Moravskoslezský kraj"
+    ];
+
+    const REGION_KEYWORDS = {
+      "Středočeský kraj": ["stredoces", "benesov", "beroun", "kladno", "kolin", "kutna hora", "melnik", "mlada boleslav", "nymburk", "prahavýchod", "praha-vychod", "praha vychod", "praha-zapad", "praha zapad", "pribram", "rakovnik", "dobris", "mnisek", "slapy", "sedlcany", "votice", "podbrdy", "posazav"],
+      "Praha": ["hlavni mesto praha", "praha 1", "praha 2", "praha 3", "praha 4", "praha 5", "praha 6", "praha 7", "praha 8", "praha 9", "praha 10"],
+      "Ústecký kraj": ["usteck", "decin", "chomutov", "litomerice", "louny", "most", "teplice", "usti nad labem", "roudnice", "stredohori", "lovosice", "steti"],
+      "Liberecký kraj": ["liberec", "ceska lipa", "jablonec nad nisou", "semily", "doksy", "turnov", "dubá", "duba", "kokorin", "macha", "jizersk"],
+      "Královéhradecký kraj": ["kralovehradec", "hradec kralove", "jicin", "nachod", "rychnov nad kneznou", "trutnov", "cesky raj", "nová paka", "nova paka", "hořice", "horice"],
+      "Plzeňský kraj": ["plzensk", "domazlice", "klatovy", "plzen", "rokycany", "tachov", "zbiroh", "radnice", "brdy"],
+      "Jihočeský kraj": ["jihocesk", "ceske budejovice", "cesky krumlov", "jindrichuv hradec", "pisek", "prachatice", "strakonice", "tabor", "milevsko", "orlik", "blatna"],
+      "Kraj Vysočina": ["vysocin", "havlickuv brod", "jihlava", "pelhrimov", "trebic", "zdar nad sazavou", "humpolet", "humpolec", "ledce", "ledec nad sazavou", "svetla nad sazavou"],
+      "Pardubický kraj": ["pardubic", "chrudim", "svitavy", "usti nad orlici", "prelouc"],
+      "Karlovarský kraj": ["karlovarsk", "cheb", "karlovy vary", "sokolov"],
+      "Jihomoravský kraj": ["jihomorav", "blansko", "brno", "breclav", "hodonin", "vyskov", "znojmo"],
+      "Olomoucký kraj": ["olomouc", "jesenik", "prostejov", "prerov", "sumperk"],
+      "Zlínský kraj": ["zlinsk", "kromeriz", "uherske hradiste", "vsetin", "zlin"],
+      "Moravskoslezský kraj": ["moravskoslez", "bruntal", "frydek-mistek", "karvina", "novy jicin", "opava", "ostrava"]
+    };
+
+    function stripAccents(str) {
+      return (str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    }
+
+    function detectRegion(item) {
+      if (item.region && ALL_CZECH_REGIONS.includes(item.region)) return item.region;
+      const haystack = stripAccents(`${item.locality || ""} ${item.district || ""}`);
+
+      for (const [regionName, keywords] of Object.entries(REGION_KEYWORDS)) {
+        if (keywords.some(kw => haystack.includes(kw))) {
+          return regionName;
+        }
+      }
+
+      // Záložní rozpoznání podle PSČ (např. u Bazoše "252 10" -> 2xx = Středočeský)
+      const zipMatch = (item.locality || "").match(/\b([1-7])\d{2}\s?\d{2}\b/);
+      if (zipMatch) {
+        const firstDigit = zipMatch[1];
+        if (firstDigit === "1") return "Praha";
+        if (firstDigit === "2") return "Středočeský kraj";
+        if (firstDigit === "3") return haystack.includes("plzen") || haystack.includes("rokycan") ? "Plzeňský kraj" : "Jihočeský kraj";
+        if (firstDigit === "4") return haystack.includes("liberec") || haystack.includes("lipa") ? "Liberecký kraj" : "Ústecký kraj";
+        if (firstDigit === "5") return "Královéhradecký kraj";
+        if (firstDigit === "6") return "Kraj Vysočina";
+        if (firstDigit === "7") return "Olomoucký kraj";
+      }
+
+      // Záložní odhad podle GPS, pokud chybí okres v textu (např. některé stručné záznamy)
+      if (item.lat && item.lon) {
+        if (item.lat > 50.55 && item.lon < 14.35) return "Ústecký kraj";
+        if (item.lat > 50.55 && item.lon >= 14.35) return "Liberecký kraj";
+        if (item.lat < 49.55 && item.lon < 14.9) return "Jihočeský kraj";
+        if (item.lat < 49.75 && item.lon >= 15.0) return "Kraj Vysočina";
+        if (item.lon < 13.8) return "Plzeňský kraj";
+        return "Středočeský kraj";
+      }
+
+      return "Nezařazený kraj";
+    }
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
@@ -87,27 +182,61 @@
       let score = item.ai_score ?? 50;
       const favDistricts = liked.filter(x => x.district === item.district).length;
       const badDistricts = disliked.filter(x => x.district === item.district).length;
-      score += favDistricts * 4 - badDistricts * 3;
+      const favRegions = liked.filter(x => x.computedRegion === item.computedRegion).length;
+      score += favDistricts * 4 - badDistricts * 3 + Math.min(6, favRegions);
       return Math.max(1, Math.min(99, Math.round(score)));
     }
 
-    function render() {
-      const liked = allListings.filter(x => x.status === 1);
-      const disliked = allListings.filter(x => x.status === -1);
+    function updateRegionDropdown(tabItems) {
+      const select = document.getElementById("regionSelect");
+      const currentVal = select.value || "ALL";
 
-      document.getElementById("cnt0").textContent = allListings.filter(x => x.status === 0).length;
+      const counts = {};
+      for (const it of tabItems) {
+        counts[it.computedRegion] = (counts[it.computedRegion] || 0) + 1;
+      }
+
+      let optionsHtml = `<option value="ALL">Všechny kraje ČR (${tabItems.length})</option>`;
+      for (const reg of ALL_CZECH_REGIONS) {
+        const cnt = counts[reg] || 0;
+        optionsHtml += `<option value="${reg}">${reg} (${cnt})</option>`;
+      }
+      if (counts["Nezařazený kraj"]) {
+        optionsHtml += `<option value="Nezařazený kraj">Ostatní / nezařazeno (${counts["Nezařazený kraj"]})</option>`;
+      }
+
+      select.innerHTML = optionsHtml;
+      if ([...select.options].some(o => o.value === currentVal)) {
+        select.value = currentVal;
+      }
+    }
+
+    function render() {
+      const enriched = allListings.map(x => ({ ...x, computedRegion: detectRegion(x) }));
+      const liked = enriched.filter(x => x.status === 1);
+      const disliked = enriched.filter(x => x.status === -1);
+
+      document.getElementById("cnt0").textContent = enriched.filter(x => (x.status ?? 0) === 0).length;
       document.getElementById("cnt1").textContent = liked.length;
       document.getElementById("cnt-1").textContent = disliked.length;
 
+      const tabItems = enriched.filter(x => (x.status ?? 0) === activeTab);
+      updateRegionDropdown(tabItems);
+
+      const selectedRegion = document.getElementById("regionSelect").value;
+      const query = stripAccents(document.getElementById("searchQuery").value.trim());
       const only3m = document.getElementById("under3m").checked;
       const only65m = document.getElementById("under65min").checked;
 
-      const filtered = allListings
-        .filter(x => (x.status ?? 0) === activeTab)
+      const filtered = tabItems
+        .filter(x => selectedRegion === "ALL" || x.computedRegion === selectedRegion)
+        .filter(x => !query || stripAccents(`${x.title} ${x.locality} ${x.district}`).includes(query))
         .filter(x => !only3m || x.price <= 3_000_000)
         .filter(x => !only65m || (x.drive_min_prague ?? 99) <= 65)
         .map(x => ({ ...x, liveScore: computeLiveScore(x, liked, disliked) }))
         .sort((a, b) => b.liveScore - a.liveScore);
+
+      document.getElementById("visibleCount").textContent = `Zobrazeno ${filtered.length} z ${tabItems.length} nabídek`;
 
       const grid = document.getElementById("cardsGrid");
       grid.innerHTML = filtered.map(it => {
@@ -132,6 +261,9 @@
           <article class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm flex flex-col">
             <div class="relative h-52 bg-slate-200">
               ${it.image_url ? `<img src="${it.image_url}" class="w-full h-full object-cover" loading="lazy" />` : ""}
+              <span class="absolute top-3 left-3 bg-emerald-900/85 text-white text-xs font-medium px-2.5 py-1 rounded-full">
+                📍 ${it.computedRegion}
+              </span>
               <span class="absolute top-3 right-3 bg-slate-900/80 text-white text-xs font-semibold px-2.5 py-1 rounded-full">
                 Shoda ${it.liveScore} %
               </span>
@@ -169,7 +301,7 @@
             </div>
           </article>
         `;
-      }).join("") || `<p class="text-slate-500 text-sm col-span-2">V této záložce zatím nic není.</p>`;
+      }).join("") || `<p class="text-slate-500 text-sm col-span-2">Pro vybraný filtr tady zatím žádné nabídky nejsou.</p>`;
     }
 
     let unsubscribe = null;
@@ -195,6 +327,9 @@
         render();
       };
     });
+
+    document.getElementById("regionSelect").onchange = render;
+    document.getElementById("searchQuery").oninput = render;
     document.getElementById("under3m").onchange = render;
     document.getElementById("under65min").onchange = render;
   </script>
